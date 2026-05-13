@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Unix Filesystem</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  background: #f8fafc;
+  color: #111827;
+  min-height: 100vh;
+}
+
+header {
+  text-align: center;
+  padding: 2.5rem 1rem 1.75rem;
+  background: #fff;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+header h1 {
+  font-size: 1.85rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: #111827;
+  margin-bottom: 0.35rem;
+}
+
+header p {
+  font-size: 0.9rem;
+  color: #6b7280;
+}
+
+#tree-container {
+  overflow-x: auto;
+  padding: 2.5rem 1rem 1.5rem;
+  text-align: center;
+}
+
+#tree-svg {
+  display: inline-block;
+}
+
+#detail-panel {
+  max-width: 780px;
+  margin: 0.5rem auto 5rem;
+  padding: 0 1.5rem;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+  pointer-events: none;
+}
+
+#detail-panel.visible {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.panel-card {
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+  padding: 2rem 2.25rem;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.06), 0 4px 16px rgba(0,0,0,0.04);
+}
+
+.panel-name {
+  font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace;
+  font-size: 1.7rem;
+  font-weight: 700;
+  color: #2563eb;
+  margin-bottom: 0.75rem;
+  letter-spacing: -0.02em;
+}
+
+.panel-summary {
+  font-size: 0.935rem;
+  line-height: 1.7;
+  color: #374151;
+  margin-bottom: 1.6rem;
+  padding-left: 1rem;
+  border-left: 3px solid #dbeafe;
+}
+
+.panel-section {
+  margin-bottom: 1.25rem;
+}
+
+.panel-section:last-child {
+  margin-bottom: 0;
+}
+
+.section-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: #9ca3af;
+  margin-bottom: 0.55rem;
+}
+
+.tag-list {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.tag-list li {
+  font-family: 'SF Mono', 'Fira Code', Consolas, monospace;
+  font-size: 0.775rem;
+  color: #475569;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+  padding: 0.2rem 0.6rem;
+}
+
+.cmd-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.cmd-list li {
+  font-family: 'SF Mono', 'Fira Code', Consolas, monospace;
+  font-size: 0.82rem;
+  color: #86efac;
+  background: #0f172a;
+  border-radius: 7px;
+  padding: 0.5rem 0.9rem;
+}
+
+footer {
+  text-align: center;
+  padding: 1rem;
+  font-size: 0.78rem;
+  color: #d1d5db;
+  border-top: 1px solid #f3f4f6;
+}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Unix Filesystem</h1>
+  <p>Click any directory to learn what it does</p>
+</header>
+
+<div id="tree-container">
+  <svg id="tree-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+</div>
+
+<div id="detail-panel">
+  <div class="panel-card">
+    <div class="panel-name" id="panel-name"></div>
+    <div class="panel-summary" id="panel-summary"></div>
+    <div class="panel-section">
+      <div class="section-label">Contains</div>
+      <ul class="tag-list" id="panel-contains"></ul>
+    </div>
+    <div class="panel-section">
+      <div class="section-label">Common Commands</div>
+      <ul class="cmd-list" id="panel-commands"></ul>
+    </div>
+  </div>
+</div>
+
+<footer>Filesystem Hierarchy Standard (FHS) · Linux</footer>
+
+<script>
+const DIRS = [
+  {
+    name: "/bin",
+    summary: "Essential user-space binaries available to all users. These core commands must be present even in single-user mode or when /usr is not yet mounted. On modern merged-usr systems, /bin is often a symlink to /usr/bin.",
+    contains: ["/bin/bash", "/bin/ls", "/bin/cp", "/bin/mv", "/bin/cat", "/bin/grep", "/bin/chmod", "/bin/mkdir"],
+    commands: ["ls /bin", "which ls", "file /bin/bash"]
+  },
+  {
+    name: "/boot",
+    summary: "Static files required by the boot loader. Contains the Linux kernel image, initial RAM disk (initrd), and GRUB configuration. Incorrectly modifying files here can make the system unbootable.",
+    contains: ["/boot/vmlinuz", "/boot/initrd.img", "/boot/grub/", "/boot/System.map"],
+    commands: ["ls /boot", "uname -r", "ls /boot/grub/"]
+  },
+  {
+    name: "/dev",
+    summary: "Device files representing hardware and virtual devices. In Unix, everything is a file — disks, terminals, and random number generators are all exposed here. The kernel populates this dynamically via udev.",
+    contains: ["/dev/sda", "/dev/null", "/dev/zero", "/dev/random", "/dev/tty", "/dev/urandom"],
+    commands: ["ls /dev", "ls -la /dev/disk/by-id/", "cat /dev/urandom | xxd | head -1"]
+  },
+  {
+    name: "/etc",
+    summary: "System-wide configuration files and scripts. Almost every daemon reads its configuration from here. Changes affect all users on the system and typically require root privileges.",
+    contains: ["/etc/passwd", "/etc/hosts", "/etc/fstab", "/etc/ssh/", "/etc/cron.d/", "/etc/apt/"],
+    commands: ["cat /etc/os-release", "cat /etc/hosts", "ls /etc/systemd/system/"]
+  },
+  {
+    name: "/home",
+    summary: "Personal home directories for regular users. Each user gets their own subdirectory (e.g. /home/alice) for personal files, shell configuration, and application data.",
+    contains: ["/home/<user>/", "~/.bashrc", "~/.ssh/", "~/.config/", "~/.local/"],
+    commands: ["ls /home", "echo $HOME", "ls -la ~"]
+  },
+  {
+    name: "/lib",
+    summary: "Shared libraries needed by binaries in /bin and /sbin — equivalent to DLLs on Windows. Also contains kernel modules. These are the core runtime dependencies for the base system.",
+    contains: ["/lib/libc.so.6", "/lib/libm.so", "/lib/modules/", "/lib/systemd/"],
+    commands: ["ls /lib", "ldd /bin/bash", "ldconfig -p | head -5"]
+  },
+  {
+    name: "/lib64",
+    summary: "64-bit shared libraries on multi-architecture systems. On x86_64 Linux this holds the 64-bit linker and libraries. May coexist with /lib which holds 32-bit variants on multilib systems.",
+    contains: ["/lib64/ld-linux-x86-64.so.2", "/lib64/libc.so.6"],
+    commands: ["ls /lib64", "ldd /usr/bin/python3", "file /lib64/ld-linux-x86-64.so.2"]
+  },
+  {
+    name: "/media",
+    summary: "Automatic mount point for removable media. When you plug in a USB drive or insert a disc, the desktop environment or udev mounts it here automatically under a per-user subdirectory.",
+    contains: ["/media/<user>/USB_DRIVE/", "/media/<user>/CDROM/"],
+    commands: ["ls /media", "mount | grep media", "ls /media/$USER/"]
+  },
+  {
+    name: "/mnt",
+    summary: "A temporary mount point for manually attached filesystems. System administrators use this to attach drives, NFS shares, or disk images on the fly without conflicting with /media automounts.",
+    contains: ["(empty by default — used as a temporary mount target)"],
+    commands: ["ls /mnt", "sudo mount /dev/sdb1 /mnt", "sudo umount /mnt"]
+  },
+  {
+    name: "/opt",
+    summary: "Optional, self-contained software not part of the base system. Third-party apps like Google Chrome, Slack, or enterprise software install here to avoid polluting standard system directories.",
+    contains: ["/opt/google/chrome/", "/opt/slack/", "/opt/<vendor>/<app>/"],
+    commands: ["ls /opt", "ls /opt/google/", "du -sh /opt/*"]
+  },
+  {
+    name: "/proc",
+    summary: "A virtual filesystem exposing live kernel and process information as files. Nothing is stored on disk — the kernel generates content on demand. Reading these files lets you inspect CPU state, memory usage, and running processes.",
+    contains: ["/proc/cpuinfo", "/proc/meminfo", "/proc/uptime", "/proc/<PID>/", "/proc/net/"],
+    commands: ["cat /proc/cpuinfo | head -20", "cat /proc/meminfo", "ls /proc/$$"]
+  },
+  {
+    name: "/root",
+    summary: "The home directory for the root (superuser) account. Kept separate from /home for security — it remains accessible even when /home is on a separate partition that fails to mount.",
+    contains: ["/root/.bashrc", "/root/.ssh/", "/root/.bash_history"],
+    commands: ["sudo ls /root", "sudo -i", "echo ~root"]
+  },
+  {
+    name: "/run",
+    summary: "Runtime data generated since the last boot — PID files, Unix domain sockets, and lock files for active services. Stored in tmpfs (RAM) and cleared on reboot. Supersedes the older /var/run on modern systems.",
+    contains: ["/run/sshd.pid", "/run/systemd/", "/run/lock/", "/run/user/<UID>/"],
+    commands: ["ls /run", "ls /run/systemd/", "cat /run/sshd.pid"]
+  },
+  {
+    name: "/sbin",
+    summary: "System administration binaries typically intended for the root user. Contains low-level tools for disk management, networking, and system repair. On merged-usr systems, /sbin is often a symlink to /usr/sbin.",
+    contains: ["/sbin/fdisk", "/sbin/iptables", "/sbin/mount", "/sbin/fsck", "/sbin/reboot"],
+    commands: ["ls /sbin", "sudo /sbin/fdisk -l", "which iptables"]
+  },
+  {
+    name: "/srv",
+    summary: "Data for services hosted by the system. A web server might serve from /srv/www/, an FTP server from /srv/ftp/. Defined by the FHS but left empty by default on most distributions.",
+    contains: ["/srv/www/", "/srv/ftp/", "/srv/git/"],
+    commands: ["ls /srv", "ls /srv/www/ 2>/dev/null || echo '(empty)'", "du -sh /srv/*"]
+  },
+  {
+    name: "/sys",
+    summary: "A virtual filesystem (sysfs) exposing kernel, driver, and hardware information in a structured hierarchy. Unlike /proc, it is organized by device class. Certain paths are writable, letting you tune kernel parameters at runtime.",
+    contains: ["/sys/block/", "/sys/class/net/", "/sys/devices/", "/sys/kernel/"],
+    commands: ["ls /sys", "cat /sys/class/net/lo/address", "cat /sys/block/sda/size"]
+  },
+  {
+    name: "/tmp",
+    summary: "Temporary files for programs and users. The OS may delete contents at any time — typically on reboot, or on a schedule via systemd-tmpfiles. Never rely on data persisting here across reboots.",
+    contains: ["(runtime temp files — contents vary per session)"],
+    commands: ["ls /tmp", "echo hello > /tmp/test.txt && cat /tmp/test.txt", "df -h /tmp"]
+  },
+  {
+    name: "/usr",
+    summary: "The secondary read-only hierarchy for installed software and user utilities. Contains the bulk of programs, libraries, documentation, and shared data. On modern merged-usr systems, /bin and /sbin symlink into here.",
+    contains: ["/usr/bin/", "/usr/lib/", "/usr/share/", "/usr/local/", "/usr/include/"],
+    commands: ["ls /usr", "ls /usr/bin/ | wc -l", "du -sh /usr"]
+  },
+  {
+    name: "/var",
+    summary: "Variable data that changes during normal system operation — logs, caches, mail spools, and database files. Monitor disk usage here; /var/log/ can grow large without proper log rotation configured.",
+    contains: ["/var/log/", "/var/cache/", "/var/spool/", "/var/lib/", "/var/tmp/"],
+    commands: ["ls /var", "tail -f /var/log/syslog", "du -sh /var/cache/apt/"]
+  }
+];
+
+(function () {
+  const NS = 'http://www.w3.org/2000/svg';
+
+  // Node geometry
+  const NW = 84, NH = 30, GAP = 13;
+  const HPAD = 50;
+  const ROW1 = DIRS.slice(0, 10);
+  const ROW2 = DIRS.slice(10);
+
+  function rowW(n) { return n * NW + (n - 1) * GAP; }
+  const W = rowW(ROW1.length) + HPAD * 2;
+  const H = 260;
+  const CX = W / 2;
+
+  // Vertical positions
+  const RY = 14, RH = 36;   // root node top & height
+  const S1 = 84;             // row-1 horizontal spine
+  const R1Y = 114;           // row-1 node top
+  const S2 = 180;            // row-2 horizontal spine
+  const R2Y = 210;           // row-2 node top
+
+  function startX(n) { return (W - rowW(n)) / 2; }
+  function ncx(row, i) { return startX(row.length) + i * (NW + GAP) + NW / 2; }
+
+  function mk(tag, attrs, text) {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  const svg = document.getElementById('tree-svg');
+  svg.setAttribute('width', W);
+  svg.setAttribute('height', H);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
+  const lG = mk('g', {});  // lines layer
+  const nG = mk('g', {});  // nodes layer
+  svg.append(lG, nG);
+
+  // Central trunk
+  lG.append(mk('line', {
+    x1: CX, y1: RY + RH, x2: CX, y2: S2,
+    stroke: '#d0d5dd', 'stroke-width': '1.5'
+  }));
+
+  // Horizontal spines
+  [{ row: ROW1, sy: S1 }, { row: ROW2, sy: S2 }].forEach(({ row, sy }) => {
+    lG.append(mk('line', {
+      x1: ncx(row, 0), y1: sy,
+      x2: ncx(row, row.length - 1), y2: sy,
+      stroke: '#d0d5dd', 'stroke-width': '1.5'
+    }));
+  });
+
+  // Root node
+  nG.append(
+    mk('rect', { x: CX - 28, y: RY, width: 56, height: RH, rx: 9, fill: '#111827' }),
+    mk('text', {
+      x: CX, y: RY + RH / 2 + 1,
+      'text-anchor': 'middle', 'dominant-baseline': 'middle',
+      'font-family': "'SF Mono','Fira Code',Consolas,monospace",
+      'font-size': '15', 'font-weight': '700', fill: '#fff', 'pointer-events': 'none'
+    }, '/')
+  );
+
+  // Directory nodes
+  let selected = null;
+  const deactivators = new Map();
+
+  const panel     = document.getElementById('detail-panel');
+  const pName     = document.getElementById('panel-name');
+  const pSummary  = document.getElementById('panel-summary');
+  const pContains = document.getElementById('panel-contains');
+  const pCmds     = document.getElementById('panel-commands');
+
+  function renderDetail(dir) {
+    pName.textContent    = dir.name;
+    pSummary.textContent = dir.summary;
+
+    pContains.innerHTML = '';
+    dir.contains.forEach(s => {
+      const li = document.createElement('li');
+      li.textContent = s;
+      pContains.append(li);
+    });
+
+    pCmds.innerHTML = '';
+    dir.commands.forEach(s => {
+      const li = document.createElement('li');
+      li.textContent = '$ ' + s;
+      pCmds.append(li);
+    });
+
+    panel.classList.add('visible');
+    setTimeout(() => panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 30);
+  }
+
+  function drawRow(row, ry, sy) {
+    row.forEach((dir, i) => {
+      const x = ncx(row, i);
+      const nx = x - NW / 2;
+
+      // Drop line from spine to node top
+      lG.append(mk('line', {
+        x1: x, y1: sy, x2: x, y2: ry,
+        stroke: '#d0d5dd', 'stroke-width': '1.5'
+      }));
+
+      const rect = mk('rect', {
+        x: nx, y: ry, width: NW, height: NH,
+        rx: 6, fill: '#fff', stroke: '#d0d5dd', 'stroke-width': '1.5', cursor: 'pointer'
+      });
+
+      const lbl = mk('text', {
+        x, y: ry + NH / 2 + 0.5,
+        'text-anchor': 'middle', 'dominant-baseline': 'middle',
+        'font-family': "'SF Mono','Fira Code',Consolas,monospace",
+        'font-size': '10', fill: '#374151', 'pointer-events': 'none'
+      }, dir.name);
+
+      function activate() {
+        rect.setAttribute('fill', '#2563eb');
+        rect.setAttribute('stroke', '#2563eb');
+        lbl.setAttribute('fill', '#fff');
+      }
+      function deactivate() {
+        rect.setAttribute('fill', '#fff');
+        rect.setAttribute('stroke', '#d0d5dd');
+        lbl.setAttribute('fill', '#374151');
+      }
+      deactivators.set(rect, deactivate);
+
+      rect.addEventListener('mouseenter', () => {
+        if (selected !== rect) {
+          rect.setAttribute('fill', '#eff6ff');
+          rect.setAttribute('stroke', '#93c5fd');
+        }
+      });
+      rect.addEventListener('mouseleave', () => {
+        if (selected !== rect) deactivate();
+      });
+      rect.addEventListener('click', () => {
+        if (selected && selected !== rect) deactivators.get(selected)();
+        selected = rect;
+        activate();
+        renderDetail(dir);
+      });
+
+      nG.append(rect, lbl);
+    });
+  }
+
+  drawRow(ROW1, R1Y, S1);
+  drawRow(ROW2, R2Y, S2);
+})();
+</script>
+</body>
+</html>
